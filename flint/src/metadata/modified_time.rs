@@ -1,6 +1,6 @@
 use std::{
     cmp,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::exit,
     time::Duration,
@@ -68,6 +68,26 @@ pub fn get_remote_modified_time(
             code, stderr_str, stdout_str,
         )))
     }
+}
+
+/// Fetch the remote modified time for a non-flake input.
+///
+/// Remote non-flake fetching is not implemented yet, so these inputs are
+/// skipped without a timestamp.
+///
+/// # Arguments
+///
+/// * `url` - Non-flake input URL to query in a future implementation.
+/// * `timeout` - Maximum time allowed for the future remote fetch.
+///
+/// # Returns
+///
+/// Returns `Ok(None)` until remote non-flake fetching is implemented.
+pub fn get_remote_non_flake_modified_time(
+    _url: &str,
+    _timeout: Duration,
+) -> Result<Option<u64>, FetchError> {
+    Ok(None)
 }
 
 /// Get the locked local modified times for all flake inputs.
@@ -275,10 +295,10 @@ pub fn check_flake_inputs(
 
 /// Fetch remote modified times for all flake inputs.
 ///
-/// If a valid, unexpired cache file exists, returns the cached entries without
-/// running remote metadata commands. Otherwise fetches each remote input in
-/// parallel, writes the result map to the cache, and returns the freshly
-/// fetched results.
+/// If a valid, unexpired cache contains exactly the currently fetchable flake
+/// inputs, returns those entries without running remote metadata commands.
+/// Otherwise fetches each remote input in parallel, skipping non-flake inputs,
+/// writes the result map to the cache, and returns the freshly fetched results.
 ///
 /// # Arguments
 ///
@@ -314,70 +334,85 @@ pub fn get_all_remote_modified_times(
     header_span.pb_set_message("Fetching remote modified times");
     let header_enter = header_span.enter();
 
+    let fetchable_inputs: HashSet<&RemoteInput> = remote_inputs
+        .iter()
+        .filter(|input| input.is_flake)
+        .collect();
+
     if let Some(entries) = read_cache(&cache_file_path, cache_expiry) {
-        tracing::debug!("Using remote cache entries: {entries:#?}");
-        entries
-    } else {
-        tracing::debug!("Fetching fresh entries from remotes instead of cache");
-        let modified_map: HashMap<RemoteInput, Result<u64, FetchError>> =
-            remote_inputs
-                .par_iter()
-                .map({
-                    let header_span = header_span.clone();
-
-                    move |remote_input| {
-                        let input = remote_input.input_name.clone();
-                        let url = remote_input.input_url.clone();
-
-                        let item_span = info_span!(
-                            parent: &header_span,
-                            "input",
-                            input = %input,
-                            url = %url,
-                        );
-                        item_span.pb_set_style(
-                            &ProgressStyle::with_template("  {spinner} {msg}")
-                                .expect("Progress style should be created")
-                                .tick_chars("⠋⠙⠹⠸⢰⣠⣄⡆⡇⡏⠏⠛ "),
-                        );
-                        let ts = item_span.in_scope(|| {
-                            item_span
-                                .pb_set_message(&format!("Fetching {url}"));
-                            let ts = get_remote_modified_time(&url, timeout);
-                            match &ts {
-                                Ok(_) => {
-                                    item_span.pb_set_message(&format!(
-                                        "Fetched {url}"
-                                    ));
-                                },
-                                Err(e) => {
-                                    tracing::debug!(
-                                        "Failed to fetch {url}: {e}"
-                                    );
-                                    item_span.pb_set_message(&format!(
-                                        "Failed {url}"
-                                    ));
-                                },
-                            }
-                            ts
-                        });
-
-                        header_span.pb_inc(1);
-                        (remote_input.clone(), ts)
-                    }
-                })
-                .collect();
-
-        drop(header_enter);
-        drop(header_span);
-        tracing::trace!("{modified_map:#?}");
-
-        if let Err(e) = write_cache(&modified_map, cache_file_path) {
-            tracing::warn!("Failed to save entries to cache: {e}");
-        } else {
-            tracing::info!("Successfully saved entries to cache");
+        let cached_inputs: HashSet<&RemoteInput> = entries.keys().collect();
+        if cached_inputs == fetchable_inputs {
+            tracing::debug!("Using remote cache entries: {entries:#?}");
+            return entries;
         }
 
-        modified_map
+        tracing::debug!(
+            "Ignoring remote cache because its inputs do not match the \
+             current flake inputs"
+        );
     }
+
+    tracing::debug!("Fetching fresh entries from remotes instead of cache");
+    let modified_map: HashMap<RemoteInput, Result<u64, FetchError>> =
+        remote_inputs
+            .par_iter()
+            .filter_map({
+                let header_span = header_span.clone();
+
+                move |remote_input| {
+                    let input = remote_input.input_name.clone();
+                    let url = remote_input.input_url.clone();
+
+                    let item_span = info_span!(
+                        parent: &header_span,
+                        "input",
+                        input = %input,
+                        url = %url,
+                    );
+                    item_span.pb_set_style(
+                        &ProgressStyle::with_template("  {spinner} {msg}")
+                            .expect("Progress style should be created")
+                            .tick_chars("⠋⠙⠹⠸⢰⣠⣄⡆⡇⡏⠏⠛ "),
+                    );
+                    let ts = item_span.in_scope(|| {
+                        if remote_input.is_flake {
+                            item_span
+                                .pb_set_message(&format!("Fetching {url}"));
+                            get_remote_modified_time(&url, timeout).map(Some)
+                        } else {
+                            item_span
+                                .pb_set_message(&format!("Skipping {url}"));
+                            get_remote_non_flake_modified_time(&url, timeout)
+                        }
+                    });
+
+                    header_span.pb_inc(1);
+
+                    match ts {
+                        Ok(Some(timestamp)) => {
+                            item_span.pb_set_message(&format!("Fetched {url}"));
+                            Some((remote_input.clone(), Ok(timestamp)))
+                        },
+                        Ok(None) => None,
+                        Err(e) => {
+                            tracing::debug!("Failed to fetch {url}: {e}");
+                            item_span.pb_set_message(&format!("Failed {url}"));
+                            Some((remote_input.clone(), Err(e)))
+                        },
+                    }
+                }
+            })
+            .collect();
+
+    drop(header_enter);
+    drop(header_span);
+    tracing::trace!("{modified_map:#?}");
+
+    if let Err(e) = write_cache(&modified_map, cache_file_path) {
+        tracing::warn!("Failed to save entries to cache: {e}");
+    } else {
+        tracing::info!("Successfully saved entries to cache");
+    }
+
+    modified_map
 }

@@ -52,6 +52,28 @@ const FOLLOWS_ONLY_INPUT_FLAKE_CONTENT: &str = r#"
 }
 "#;
 
+const MIXED_FLAKE_INPUTS_CONTENT: &str = r#"
+{
+  description = "mixed flake and non-flake inputs";
+
+  inputs = {
+    default-flake.url = "github:nix-systems/default";
+
+    explicit-flake = {
+      url = "github:numtide/flake-utils";
+      flake = true;
+    };
+
+    source = {
+      url = "https://example.com/source.tar.gz";
+      flake = false;
+    };
+  };
+
+  outputs = { self, ... }: { };
+}
+"#;
+
 const EMPTY_ROOT_LOCK_CONTENT: &str = r#"
 {
   "nodes": {
@@ -158,6 +180,26 @@ fn get_input_urls_returns_empty_map_for_empty_inputs_attrset() -> Result<()> {
     let urls = get_input_urls(TIMEOUT, dir.path())?;
 
     assert!(urls.is_empty(), "expected no inputs, got {urls:#?}");
+    Ok(())
+}
+
+#[test_group::group(nix_sandbox_incompatible)]
+#[test]
+#[traced_test]
+fn get_input_urls_returns_flake_classification() -> Result<()> {
+    let dir = tempdir()?;
+    make_flake_file(MIXED_FLAKE_INPUTS_CONTENT, &dir)?;
+
+    let inputs = get_input_urls(TIMEOUT, dir.path())?;
+    let inputs_by_name: HashMap<_, _> = inputs
+        .iter()
+        .map(|input| (input.input_name.as_str(), input))
+        .collect();
+
+    assert!(inputs_by_name["default-flake"].is_flake);
+    assert!(inputs_by_name["explicit-flake"].is_flake);
+    assert!(!inputs_by_name["source"].is_flake);
+
     Ok(())
 }
 

@@ -171,6 +171,7 @@ pub(crate) fn assert_single_input_url(
 
     assert_eq!(actual.input_name, input_name);
     assert_eq!(actual.input_url, url);
+    assert!(actual.is_flake);
 
     Ok(())
 }

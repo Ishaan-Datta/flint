@@ -19,6 +19,15 @@ fn remote_input(input_name: &str, input_url: &str) -> RemoteInput {
     RemoteInput {
         input_name: input_name.to_owned(),
         input_url:  input_url.to_owned(),
+        is_flake:   true,
+    }
+}
+
+fn non_flake_input(input_name: &str, input_url: &str) -> RemoteInput {
+    RemoteInput {
+        input_name: input_name.to_owned(),
+        input_url:  input_url.to_owned(),
+        is_flake:   false,
     }
 }
 
@@ -168,6 +177,42 @@ fn get_all_remote_modified_times_returns_cached_entries_without_fetching()
             .copied(),
         Some(4_242),
         "expected cached value to be returned instead of fetching remote input",
+    );
+
+    Ok(())
+}
+
+#[test]
+#[traced_test]
+fn get_all_remote_modified_times_skips_non_flake_inputs_and_stale_cache()
+-> Result<()> {
+    let dir = tempdir()?;
+    let cache_file_path = dir.path().join("flint.json");
+    let cached_flake = remote_input("source", "not-a-valid-flake-url");
+    let non_flake = non_flake_input("source", "not-a-valid-flake-url");
+
+    write_cache(
+        &HashMap::from([(cached_flake, Ok(4_242))]),
+        cache_file_path.clone(),
+    )?;
+
+    let fetched = get_all_remote_modified_times(
+        std::slice::from_ref(&non_flake),
+        Duration::from_millis(1),
+        cache_file_path.clone(),
+        86_400,
+    );
+
+    assert!(
+        fetched.is_empty(),
+        "non-flake inputs should not produce timestamp results: {fetched:#?}",
+    );
+
+    let cached = read_cache(&cache_file_path, 86_400)
+        .expect("expected skipped results to replace the stale cache");
+    assert!(
+        cached.is_empty(),
+        "non-flake inputs should not be written to the cache: {cached:#?}",
     );
 
     Ok(())

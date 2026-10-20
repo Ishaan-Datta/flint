@@ -1,20 +1,32 @@
 use std::{collections::HashMap, path::Path, time::Duration};
 
+use serde::Deserialize;
+
 use crate::{
     command::run_command_with_timeout,
     errors::{CommandError, FetchError},
     modified_time::RemoteInput,
 };
 
-const URL_CMD: &str = r"nix eval --json --impure --expr '  
-builtins.mapAttrs (_: v: v.url or null) ((import {PATH}).inputs)  
+const URL_CMD: &str = r"nix eval --json --impure --expr '
+ builtins.mapAttrs (_: v: {
+   url = v.url or null;
+   flake = v.flake or true;
+ }) ((import {PATH}).inputs)
 '
 ";
+
+#[derive(Debug, Deserialize)]
+struct InputMetadata {
+    url:   String,
+    flake: bool,
+}
 
 /// Get URL-backed inputs declared in `flake.nix`.
 ///
 /// Evaluates the flake's `inputs` attribute and extracts each input's `url`
-/// field.
+/// and `flake` fields. Inputs without an explicit `flake` field default to
+/// flakes, matching Nix's behavior.
 ///
 /// # Arguments
 ///
@@ -23,12 +35,13 @@ builtins.mapAttrs (_: v: v.url or null) ((import {PATH}).inputs)
 ///
 /// # Returns
 ///
-/// Returns a vector of `RemoteInput` values containing each input name and URL.
+/// Returns a vector of `RemoteInput` values containing each input name, URL,
+/// and flake classification.
 ///
 /// # Errors
 ///
 /// Returns `FetchError` if the Nix command fails, exits with a non-zero status,
-/// or returns JSON that cannot be parsed into the expected input URL map.
+/// or returns JSON that cannot be parsed into the expected input metadata map.
 pub fn get_input_urls(
     timeout: Duration,
     flake_dir_path: &Path,
@@ -40,18 +53,19 @@ pub fn get_input_urls(
 
     if output.status.success() {
         let mut inputs = Vec::<RemoteInput>::new();
-        let url_map: HashMap<String, String> =
+        let input_map: HashMap<String, InputMetadata> =
             serde_json::from_slice(&output.stdout)?;
 
-        for (input_name, input_url) in url_map {
+        for (input_name, metadata) in input_map {
             inputs.push(RemoteInput {
                 input_name,
-                input_url,
+                input_url: metadata.url,
+                is_flake: metadata.flake,
             });
         }
 
         tracing::trace!(
-            "Successfully fetched {} flake input urls",
+            "Successfully fetched metadata for {} flake inputs",
             inputs.len()
         );
 

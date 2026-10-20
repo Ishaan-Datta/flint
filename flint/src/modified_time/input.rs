@@ -8,7 +8,7 @@ use crate::{
     modified_time::format_age,
 };
 
-/// Remote flake input identified by name and URL.
+/// Remote input identified by name, URL, and whether it is a flake.
 ///
 /// This type is used as the cache key for remote modified-time results.
 #[derive(Debug, Clone, Serialize, Deserialize, Hash, Eq, PartialEq)]
@@ -18,6 +18,9 @@ pub struct RemoteInput {
 
     /// URL used to fetch remote metadata for the input.
     pub input_url: String,
+
+    /// Whether the input exposes flake metadata.
+    pub is_flake: bool,
 }
 
 /// Status of a flake input after comparing local and remote modified times.
