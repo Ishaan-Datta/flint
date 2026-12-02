@@ -95,57 +95,6 @@ For trying the utility without installing:
 nix run github:Ishaan-Datta/flint
 ```
 
-## Binary Cache
-
-Pre-built packages are published to a Nix binary cache backed by GitHub Pages and GitHub Releases.
-
-### Flake configuration
-
-Add the cache to your flake's `nixConfig`:
-
-```nix
-{
-  nixConfig = {
-    extra-substituters = [
-      "https://ishaan-datta.github.io/flint/"
-    ];
-
-    extra-trusted-public-keys = [
-      "flint-1:me6BYl4id3We828xqHXTRVBFjA3FI1aHdIgTAZV6XJ8="
-    ];
-  };
-}
-```
-
-Nix may prompt you to accept these flake-provided configuration options the first time you use the flake.
-
-### NixOS configuration
-
-To configure the cache system-wide on NixOS:
-
-```nix
-{
-  nix.settings = {
-    extra-substituters = [
-      "https://ishaan-datta.github.io/flint/"
-    ];
-
-    extra-trusted-public-keys = [
-      "flint-1:me6BYl4id3We828xqHXTRVBFjA3FI1aHdIgTAZV6XJ8="
-    ];
-  };
-}
-```
-
-After rebuilding your system, Nix will automatically use the cache whenever a matching store path is available. You can also test the cache without changing your system configuration:
-
-```sh
-nix build github:Ishaan-Datta/flint \
-  --option extra-substituters https://ishaan-datta.github.io/flint/ \
-  --option extra-trusted-public-keys \
-    'flint-1:me6BYl4id3We828xqHXTRVBFjA3FI1aHdIgTAZV6XJ8='
-```
-
 ## Usage
 
 ```bash

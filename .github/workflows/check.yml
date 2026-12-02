@@ -1,4 +1,4 @@
-name: "Check formatting & lints"
+name: Check formatting & Lints
 
 on:
   workflow_dispatch:

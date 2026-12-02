@@ -1,14 +1,10 @@
-name: Build and publish Nix cache
+name: Build
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
-
-concurrency:
-  group: nix-cache
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -34,35 +30,5 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Build WFAS
+      - name: Build FLint
         run: nix build --print-build-logs
-
-      - name: Save Nix cache
-        uses: Ishaan-Datta/static-nix-cache/save@v1.2.0
-        with:
-          name: ${{ matrix.system }}
-
-  deploy:
-    name: Publish Nix cache
-    needs: build
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: write
-      pages: write
-      id-token: write
-
-    environment:
-      name: github-pages
-      url: ${{ steps.cache.outputs.page-url }}
-
-    steps:
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@main
-
-      - name: Deploy Nix cache
-        id: cache
-        uses: Ishaan-Datta/static-nix-cache/deploy@v1.2.0
-        with:
-          signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
-          prune: true
